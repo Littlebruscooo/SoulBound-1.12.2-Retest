@@ -1,0 +1,10 @@
+[
+{
+  "modid": "soulbound",
+  "name": "Soulbound Deltarune",
+  "description": "Deltarune-style turn-based battle system for Minecraft 1.12.2.",
+  "version": "${version}",
+  "mcversion": "${mcversion}",
+  "authorList": ["Littlebruscooo"]
+}
+]
