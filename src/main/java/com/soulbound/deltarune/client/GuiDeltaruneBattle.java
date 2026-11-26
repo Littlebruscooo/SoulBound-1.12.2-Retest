@@ -1,9 +1,13 @@
-package com.soulbound.deltarune;
+package com.soulbound.deltarune.client;
 
+import com.soulbound.deltarune.SoulboundMod;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.inventory.GuiInventory;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.ItemFood;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.DamageSource;
 import net.minecraft.util.EnumHand;
 import org.lwjgl.input.Keyboard;
 
@@ -13,7 +17,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 
-public class GuiSoulboundBattle extends GuiScreen {
+public class GuiDeltaruneBattle extends GuiScreen {
     private static class Bullet {
         float x, y, vx, vy;
         boolean grazed;
@@ -23,13 +27,11 @@ public class GuiSoulboundBattle extends GuiScreen {
     }
 
     private final EntityLivingBase enemy;
-    private float enemyHp;
-    private final float enemyMaxHp;
     private int mercy = 0;
     private int tp = 0;
-
-    private int state = 0; // 0 = Menu, 1 = Enemy Bullet Dodge, 2 = Message
+    private int state = 0; // 0 = Main Menu, 1 = Enemy Dodge, 2 = Message, 3 = Item Submenu
     private int selectedBtn = 0;
+    private int selectedItemIdx = 0;
     private String message = "";
 
     private int animTimer = 0;
@@ -40,13 +42,17 @@ public class GuiSoulboundBattle extends GuiScreen {
     private int invulnTicks = 0;
     private int dodgeTimer = 0;
     private final List<Bullet> bullets = new ArrayList<>();
+    private final List<Integer> foodSlots = new ArrayList<>();
     private final Random rand = new Random();
 
-    public GuiSoulboundBattle(EntityLivingBase enemy) {
+    public GuiDeltaruneBattle(EntityLivingBase enemy) {
         this.enemy = enemy;
-        this.enemyHp = enemy.getHealth();
-        this.enemyMaxHp = enemy.getMaxHealth();
         this.message = "* " + enemy.getName() + " blocks your way!";
+    }
+
+    @Override
+    public void onGuiClosed() {
+        SoulboundMod.inBattle = false;
     }
 
     private String getButtonLabel(int index) {
@@ -56,8 +62,27 @@ public class GuiSoulboundBattle extends GuiScreen {
         return "MERCY";
     }
 
+    private void refreshFoodSlots() {
+        foodSlots.clear();
+        if (mc.player == null) return;
+        for (int i = 0; i < mc.player.inventory.mainInventory.size(); i++) {
+            ItemStack stack = mc.player.inventory.mainInventory.get(i);
+            if (!stack.isEmpty() && stack.getItem() instanceof ItemFood) {
+                foodSlots.add(i);
+            }
+        }
+        if (selectedItemIdx >= foodSlots.size()) {
+            selectedItemIdx = Math.max(0, foodSlots.size() - 1);
+        }
+    }
+
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        if (enemy == null || enemy.isDead || mc.player == null || mc.player.isDead) {
+            mc.displayGuiScreen(null);
+            return;
+        }
+
         animTimer++;
         if (poseTicks > 0) {
             poseTicks--;
@@ -99,19 +124,17 @@ public class GuiSoulboundBattle extends GuiScreen {
 
         GlStateManager.color(1f, 1f, 1f, 1f);
         GuiInventory.drawEntityOnScreen(playerX, stageY, 44, -40f, 0f, mc.player);
-        if (playerPose == 1) {
-            int ex = (width * 3) / 4 - 10;
-            drawRect(ex - 25, stageY - 60 + (poseTicks * 3), ex + 15, stageY - 57 + (poseTicks * 3), 0xFFFFFFFF);
-        }
-
         int enemyX = (width * 3) / 4 - 10;
+        if (playerPose == 1) {
+            drawRect(enemyX - 25, stageY - 60 + (poseTicks * 3), enemyX + 15, stageY - 57 + (poseTicks * 3), 0xFFFFFFFF);
+        }
         GuiInventory.drawEntityOnScreen(enemyX, stageY, 44, 40f, 0f, enemy);
 
         // Enemy HP & Mercy bars above enemy
         int eBarW = 70;
         drawString(fontRenderer, enemy.getName(), enemyX - eBarW / 2, stageY - 108, 0xFFFFFFFF);
         drawRect(enemyX - eBarW / 2, stageY - 96, enemyX + eBarW / 2, stageY - 90, 0xFF551111);
-        float eRatio = Math.max(0f, Math.min(1f, enemyHp / enemyMaxHp));
+        float eRatio = Math.max(0f, Math.min(1f, enemy.getHealth() / enemy.getMaxHealth()));
         drawRect(enemyX - eBarW / 2, stageY - 96, enemyX - eBarW / 2 + (int) (eBarW * eRatio), stageY - 90, 0xFF33FF33);
 
         drawRect(enemyX - eBarW / 2, stageY - 88, enemyX + eBarW / 2, stageY - 83, 0xFF443300);
@@ -132,12 +155,13 @@ public class GuiSoulboundBattle extends GuiScreen {
         drawRect(boxLeft + 2, cmdTop + 2, boxLeft + 208, msgTop, 0xFF000000);
 
         fontRenderer.drawString(mc.player.getName().toUpperCase(), boxLeft + 8, cmdTop + 5, 0xFFFFFFFF);
-        fontRenderer.drawString("HP " + (int) SoulboundMod.playerHp + "/" + (int) SoulboundMod.playerMaxHp, boxLeft + 115, cmdTop + 5, 0xFFFFFFFF);
+        String hpText = "HP " + (int) Math.ceil(mc.player.getHealth()) + "/" + (int) Math.ceil(mc.player.getMaxHealth());
+        fontRenderer.drawString(hpText, boxLeft + 115, cmdTop + 5, 0xFFFFFFFF);
 
         for (int i = 0; i < 4; i++) {
             int bx = boxLeft + 6 + i * 49;
             int by = cmdTop + 15;
-            boolean sel = (state == 0 && selectedBtn == i);
+            boolean sel = ((state == 0 || state == 3) && selectedBtn == i);
             int border = sel ? 0xFFFFFF00 : 0xFFFF8800;
             drawRect(bx, by, bx + 45, by + 12, border);
             drawRect(bx + 1, by + 1, bx + 44, by + 11, 0xFF000000);
@@ -146,8 +170,31 @@ public class GuiSoulboundBattle extends GuiScreen {
 
         drawRect(boxLeft, msgTop, boxRight, height - 8, 0xFFFFFFFF);
         drawRect(boxLeft + 2, msgTop + 2, boxRight - 2, height - 10, 0xFF000000);
-        fontRenderer.drawString(message, boxLeft + 14, msgTop + 14, 0xFFFFFFFF);
-        fontRenderer.drawString("ARROWS/WASD: Move | ENTER: Select | ESC: Flee", boxLeft + 14, height - 22, 0xFF888888);
+
+        if (state == 3) {
+            if (foodSlots.isEmpty()) {
+                fontRenderer.drawString("* No food in your inventory! [X / ESC to go back]", boxLeft + 14, msgTop + 14, 0xFFFF7777);
+            } else {
+                int maxShow = Math.min(4, foodSlots.size());
+                for (int i = 0; i < maxShow; i++) {
+                    int slot = foodSlots.get(i);
+                    ItemStack stack = mc.player.inventory.mainInventory.get(slot);
+                    ItemFood food = (ItemFood) stack.getItem();
+                    int healAmt = Math.max(1, food.getHealAmount(stack));
+                    int ix = boxLeft + 18 + (i % 2) * 175;
+                    int iy = msgTop + 10 + (i / 2) * 16;
+                    if (i == selectedItemIdx) {
+                        HudSoulbound.drawHeart(ix - 11, iy + 1);
+                    }
+                    String label = stack.getDisplayName() + " (+" + healAmt + " HP)";
+                    fontRenderer.drawString(label, ix, iy, i == selectedItemIdx ? 0xFFFFFF00 : 0xFFFFFFFF);
+                }
+            }
+            fontRenderer.drawString("ARROWS: Choose Food | ENTER: Eat | X: Back", boxLeft + 14, height - 22, 0xFF888888);
+        } else {
+            fontRenderer.drawString(message, boxLeft + 14, msgTop + 14, 0xFFFFFFFF);
+            fontRenderer.drawString("ARROWS/WASD: Move | ENTER: Select | ESC: Flee", boxLeft + 14, height - 22, 0xFF888888);
+        }
 
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
@@ -174,7 +221,7 @@ public class GuiSoulboundBattle extends GuiScreen {
 
         if (invulnTicks > 0) invulnTicks--;
         if (invulnTicks % 4 < 2) {
-            SoulboundHud.drawHeart((int) soulX, (int) soulY, 0xFFFF1A1A);
+            HudSoulbound.drawHeart((int) soulX, (int) soulY);
         }
 
         dodgeTimer++;
@@ -200,7 +247,7 @@ public class GuiSoulboundBattle extends GuiScreen {
             }
             if (distSq < 22 && invulnTicks == 0) {
                 invulnTicks = 25;
-                SoulboundMod.playerHp = Math.max(1f, SoulboundMod.playerHp - 3f);
+                mc.player.attackEntityFrom(DamageSource.causeMobDamage(enemy), 2.0f);
             }
             if (b.y > by2) it.remove();
         }
@@ -215,7 +262,11 @@ public class GuiSoulboundBattle extends GuiScreen {
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
         if (keyCode == Keyboard.KEY_ESCAPE) {
-            mc.displayGuiScreen(null);
+            if (state == 3) {
+                state = 0;
+            } else {
+                mc.displayGuiScreen(null);
+            }
             return;
         }
         if (state == 0) {
@@ -225,6 +276,23 @@ public class GuiSoulboundBattle extends GuiScreen {
                 selectedBtn = (selectedBtn + 1) % 4;
             } else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE) {
                 executeCommand();
+            }
+        } else if (state == 3) {
+            if (keyCode == Keyboard.KEY_X || keyCode == Keyboard.KEY_BACK) {
+                state = 0;
+                return;
+            }
+            if (!foodSlots.isEmpty()) {
+                int maxShow = Math.min(4, foodSlots.size());
+                if (keyCode == Keyboard.KEY_LEFT || keyCode == Keyboard.KEY_A) {
+                    selectedItemIdx = (selectedItemIdx + maxShow - 1) % maxShow;
+                } else if (keyCode == Keyboard.KEY_RIGHT || keyCode == Keyboard.KEY_D) {
+                    selectedItemIdx = (selectedItemIdx + 1) % maxShow;
+                } else if (keyCode == Keyboard.KEY_UP || keyCode == Keyboard.KEY_W || keyCode == Keyboard.KEY_DOWN || keyCode == Keyboard.KEY_S) {
+                    selectedItemIdx = (selectedItemIdx + 2) % maxShow;
+                } else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE) {
+                    consumeSelectedFood();
+                }
             }
         } else if (state == 2 && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE)) {
             startEnemyTurn();
@@ -236,54 +304,67 @@ public class GuiSoulboundBattle extends GuiScreen {
             mc.player.swingArm(EnumHand.MAIN_HAND);
             playerPose = 1;
             poseTicks = 15;
-            float dmg = 6.0f + SoulboundMod.playerLevel * 2.0f;
-            enemyHp = Math.max(0f, enemyHp - dmg);
+            float dmg = 6.0f + Math.max(1, mc.player.experienceLevel) * 2.0f;
+            enemy.attackEntityFrom(DamageSource.causePlayerDamage(mc.player), dmg);
             tp = Math.min(100, tp + 10);
-            if (enemyHp <= 0f) {
+            if (enemy.isDead || enemy.getHealth() <= 0f) {
+                mc.displayGuiScreen(null);
+                return;
+            }
+            message = "* You slashed " + enemy.getName() + " for " + (int) dmg + " DMG!";
+            state = 2;
+        } else if (selectedBtn == 1) { // ACT
+            mc.player.swingArm(EnumHand.MAIN_HAND);
+            playerPose = 2;
+            poseTicks = 15;
+            mercy = Math.min(100, mercy + 50);
+            message = "* You reasoned with " + enemy.getName() + "! Mercy +50%.";
+            state = 2;
+        } else if (selectedBtn == 2) { // ITEM - Open real inventory food menu
+            refreshFoodSlots();
+            selectedItemIdx = 0;
+            state = 3;
+        } else if (selectedBtn == 3) { // MERCY
+            if (mercy >= 100) {
                 enemy.setDead();
-                SoulboundMod.playerExp += 25;
-                if (SoulboundMod.playerExp >= SoulboundMod.playerMaxExp) {
-                    SoulboundMod.playerLevel++;
-                    SoulboundMod.playerExp -= SoulboundMod.playerMaxExp;
-                    SoulboundMod.playerMaxHp += 5;
-                    SoulboundMod.playerHp = SoulboundMod.playerMaxHp;
-}
-mc.displayGuiScreen(null);
-return;
-}
-message = "* You slashed " + enemy.getName() + " for " + (int) dmg + " DMG!";
-state = 2;
-} else if (selectedBtn == 1) { // ACT
-mc.player.swingArm(EnumHand.MAIN_HAND);
-playerPose = 2;
-poseTicks = 15;
-mercy = Math.min(100, mercy + 50);
-message = "* You reasoned with " + enemy.getName() + "! Mercy +50%.";
-state = 2;
-} else if (selectedBtn == 2) { // ITEM
-SoulboundMod.playerHp = Math.min(SoulboundMod.playerMaxHp, SoulboundMod.playerHp + 10f);
-message = "* You ate a Dark Candy! Recovered 10 HP.";
-state = 2;
-} else if (selectedBtn == 3) { // MERCY
-if (mercy >= 100) {
-enemy.setDead();
-mc.displayGuiScreen(null);
-return;
-}
-message = "* " + enemy.getName() + "'s name isn't yellow yet! (ACT first)";
-state = 2;
-}
-}
-private void startEnemyTurn() {
-state = 1;
-dodgeTimer = 0;
-bullets.clear();
-soulX = width / 2f - 4;
-soulY = height / 2f - 15;
-message = "* Dodge the attack!";
-}
-@Override
-public boolean doesGuiPauseGame() {
-return true;
-}
+                mc.displayGuiScreen(null);
+                return;
+            }
+            message = "* " + enemy.getName() + "'s name isn't yellow yet! (ACT first)";
+            state = 2;
+        }
+    }
+
+    private void consumeSelectedFood() {
+        int slot = foodSlots.get(selectedItemIdx);
+        ItemStack stack = mc.player.inventory.mainInventory.get(slot);
+        if (stack.isEmpty() || !(stack.getItem() instanceof ItemFood)) {
+            state = 0;
+            return;
+        }
+        ItemFood food = (ItemFood) stack.getItem();
+        int healAmt = Math.max(1, food.getHealAmount(stack));
+        String itemName = stack.getDisplayName();
+
+        mc.player.heal((float) healAmt);
+        mc.player.getFoodStats().addStats(food, stack);
+        stack.shrink(1);
+
+        message = "* You ate the " + itemName + "! Recovered " + healAmt + " HP.";
+        state = 2;
+    }
+
+    private void startEnemyTurn() {
+        state = 1;
+        dodgeTimer = 0;
+        bullets.clear();
+        soulX = width / 2f - 4;
+        soulY = height / 2f - 15;
+        message = "* Dodge the attack!";
+    }
+
+    @Override
+    public boolean doesGuiPauseGame() {
+        return true;
+    }
 }
